@@ -35,6 +35,7 @@
   },
   "suggests": {
     "voxy": "*",
-    "tellus": "*"
+    "tellus": "*",
+    "c2me": "*"
   }
 }

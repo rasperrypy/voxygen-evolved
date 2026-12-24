@@ -19,7 +19,7 @@ public final class Config {
     public static void load() {
         if (!Files.exists(CONFIG_PATH)) {
             // auto-configure for first run
-            DATA.maxActiveTasks = 20;
+            DATA.maxActiveTasks = 64;
             DATA.generationRadius = 128; // standard default
             
             save();
@@ -29,7 +29,8 @@ public final class Config {
         try (var reader = Files.newBufferedReader(CONFIG_PATH)) {
             DATA = GSON.fromJson(reader, ConfigData.class);
             if (DATA == null) DATA = new ConfigData();
-            if (DATA.maxActiveTasks <= 0) DATA.maxActiveTasks = 20;
+            if (DATA.maxActiveTasks <= 0) DATA.maxActiveTasks = 64;
+            if (DATA.c2meAutoTune == null) DATA.c2meAutoTune = true;
         } catch (IOException e) {
             VoxyWorldGenV2.LOGGER.error("failed to load config", e);
         }
@@ -52,6 +53,8 @@ public final class Config {
         public int generationRadius = 128;
         public int update_interval = 20; // legacy field for Compat
         public int maxQueueSize = 20000;
-        public int maxActiveTasks = 20;
+        public int maxActiveTasks = 64;
+        // Let Voxygen raise the in-flight limit when C2ME is installed (C2ME stays optional).
+        public Boolean c2meAutoTune = Boolean.TRUE;
     }
 }

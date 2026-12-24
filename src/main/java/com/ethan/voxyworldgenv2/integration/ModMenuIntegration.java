@@ -54,6 +54,14 @@ public class ModMenuIntegration implements ModMenuApi {
                 .setTooltip(Component.translatable("config.voxyworldgenv2.option.max_active.tooltip"))
                 .setSaveConsumer(newValue -> Config.DATA.maxActiveTasks = newValue)
                 .build());
+
+            if (C2meIntegration.isPresent()) {
+                general.addEntry(entryBuilder.startBooleanToggle(Component.translatable("config.voxyworldgenv2.option.c2me_auto_tune"), Boolean.TRUE.equals(Config.DATA.c2meAutoTune))
+                    .setDefaultValue(true)
+                    .setTooltip(Component.translatable("config.voxyworldgenv2.option.c2me_auto_tune.tooltip"))
+                    .setSaveConsumer(newValue -> Config.DATA.c2meAutoTune = newValue)
+                    .build());
+            }
             
             builder.setSavingRunnable(() -> {
                 Config.save();

@@ -13,5 +13,7 @@
     "config.voxyworldgenv2.option.max_queue.tooltip": "Maximum number of chunks to keep in the pending queue.",
     "config.voxyworldgenv2.option.max_active": "Max Parallel Tasks",
     "config.voxyworldgenv2.option.max_active.tooltip": "Maximum number of chunks generating simultaneously.",
+    "config.voxyworldgenv2.option.c2me_auto_tune": "C2ME Auto-Tune",
+    "config.voxyworldgenv2.option.c2me_auto_tune.tooltip": "When C2ME is installed, keep enough chunks in flight to feed its parallel chunk generation threads (up to 128).",
     "debug.voxyworldgenv2.skipped": "skipped"
 }

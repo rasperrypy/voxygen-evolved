@@ -1,6 +1,7 @@
 package com.ethan.voxyworldgenv2.client;
 
 import com.ethan.voxyworldgenv2.core.ChunkGenerationManager;
+import com.ethan.voxyworldgenv2.integration.C2meIntegration;
 import com.ethan.voxyworldgenv2.integration.VoxyIntegration;
 import com.ethan.voxyworldgenv2.nativebridge.RustChunkBridge;
 import com.ethan.voxyworldgenv2.stats.GenerationStats;
@@ -67,8 +68,12 @@ public final class DebugRenderer {
             lineList.add("§7completed: §a" + formatNumber(stats.getCompleted()));
             lineList.add("§7skipped: §f" + formatNumber(stats.getSkipped()));
             lineList.add("§7remaining: §e" + formatNumber(remaining) + " §8(" + eta + ")");
-            lineList.add("§7active: §b" + manager.getActiveTaskCount());
+            lineList.add("§7active: §b" + manager.getActiveTaskCount() + " §8/ " + manager.getEffectiveMaxActiveTasks());
             lineList.add("§7rate: §f" + String.format("%.1f", rate) + " c/s");
+            if (C2meIntegration.isPresent()) {
+                int c2meThreads = C2meIntegration.getExecutorParallelism();
+                lineList.add("§7c2me: §aenabled" + (c2meThreads > 0 ? " §8(" + c2meThreads + " threads)" : ""));
+            }
             lineList.add("§7voxy: " + (VoxyIntegration.isVoxyAvailable() ? "§aenabled" : "§cdisabled"));
             if (!RustChunkBridge.isAvailable()) {
                 lineList.add("§7native: §cunavailable §8(vanilla path)");

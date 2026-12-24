@@ -1,80 +1,207 @@
-# Benchmark: Voxygen Evolved 3.1.0
+# Benchmarks: Voxy World Gen V2 2.2.4 vs Voxygen Evolved 3.3.0 (+ C2ME)
 
-Recorded on **December 24, 2026** on one Windows machine with **12 logical cores**. Voxygen Evolved 3.1.0 keeps Minecraft's vanilla generation and optimizes the server/network path around it. The Tellus/Rust fast path is unchanged from 3.0.0.
+Recorded on **December 24, 2026** on one Windows machine with **12 logical cores**. Section 1 is the current benchmark for **Voxygen Evolved 3.3.0**: the official **Voxy World Gen V2 2.2.4** release (base) vs **Voxygen Evolved 3.3.0** vs **Voxygen Evolved 3.3.0 + C2ME 0.3.6.0.0** (default and 10 threads). Section 2 keeps the earlier 3.2.0 benchmark from the same harness. Section 3 keeps the older 3.0.0 → 3.1.0 and first C2ME measurements for history; they used a different template world and are not directly comparable. Section 4 keeps the older Tellus/Rust reference numbers.
 
-![Benchmark comparison table](benchmark-comparison.png)
+![Benchmark comparison chart](benchmark-comparison.png)
 
-## 1. Vanilla path — real Minecraft 1.21.11 server
+## 1. Voxy base vs Voxygen 3.3.0 vs Voxygen 3.3.0 + C2ME
+
+### Protocol
+
+- Same dedicated Fabric server and harness as section 2: **Minecraft 1.21.11**, Fabric Loader 0.18.3, Fabric API 0.141.1, Temurin **JDK 21** (build 21.0.12.1), `-Xms1G -Xmx3G`, 12 logical cores on Windows.
+- Only Fabric API and the tested mod jar (plus C2ME for the C2ME runs) are installed. No Voxy, no Tellus, no other mod.
+- Jars under test:
+  - **Voxy base:** official Modrinth release `Voxy World Gen V2-1.21.11-2.2.4.jar` (SHA-256 `496ec80b5e36040b8d531b82efff85b8e48611f83970b5a6605e999d6ab2e248`).
+  - **Voxygen Evolved 3.3.0:** `voxygen-evolved-1.21.11-3.3.0.jar`. The benchmark ran on build SHA-256 `8988868db3f0d38251a80e1a75f1dc863f7e62565eb7c4511b67817ca6d765cc`; the final jar (SHA-256 `390bf10920b057cace3225023b00c68b7d25dccc25f2f44dc03ef2aa1f5fbf71`) differs only in one Cloth Config tooltip string in `en_us.json`.
+  - **C2ME:** `c2me-fabric-mc1.21.11-0.3.6.0.0.jar` (0.3.6.0.0+1.21.11, SHA-256 `0f058d35605fcccdf197e5a90774034ae6ecdf273f34c315ddcd48f50631ddff`).
+- One pre-generated **template world** (seed `424242`, normal overworld, `view-distance=4`, `simulation-distance=4`, `online-mode=false`, `spawn-protection=0`, `allow-nether=false`) is copied fresh per run with `world/voxy_gen_*.bin` removed.
+- A headless **Mineflayer 4.39.1** bot named `BenchBot` (Minecraft 1.21.11, offline auth) joins at world spawn `(9.50, 111.00, 8.50)` without announcing any Voxygen channel, so it behaves like an unmodded client.
+- The generation window starts when the bot spawns and lasts **35 s**. The server is then stopped with `/stop`. Throughput is the big-endian chunk count in the first 4 bytes of `world/voxy_gen_minecraft_dimension _ minecraft_overworld.bin` divided by the measured window (35.000–35.109 s).
+- Fresh config per run: `generationRadius=128`, `c2meAutoTune=true`. The official Voxy 2.2.4 base uses its default **20** in-flight tasks; Voxygen 3.3.0 runs use **`maxActiveTasks=64`** (the new 3.3.0 default).
+- **3.3.0 pipeline changes tested here:** the worker never holds acquired permits while waiting for more (it submits acquired chunks to the server immediately and only then blocks for the next permit), keeps all 16 tickets of a 4×4 batch until the batch is idle, and the C2ME auto-tune limit is `max(maxActiveTasks, min(128, C2ME threads × 12))` instead of `max(20, min(64, C2ME threads × 5))`.
+- **C2ME default series:** C2ME generates its own `config/c2me.toml` (`globalExecutorParallelism = "default"`). Under `-Xmx3G` on this 12-core host C2ME evaluates this to **4 threads**; Voxygen's effective limit is `max(64, min(128, 4 × 12)) = 64`. Every run's log confirmed `C2ME detected (0.3.6.0.0+1.21.11) ... (executor parallelism: 4, active task limit: 64)`.
+- **C2ME 10-thread series:** the generated config with `globalExecutorParallelism = 10`; Voxygen's effective limit is `max(64, min(128, 10 × 12)) = 120`. Every log confirmed `(executor parallelism: 10, active task limit: 120)`.
+- **4 runs per configuration (16 runs total), interleaved** in 4 rounds of 35 s with rotating order: round 1 base → Voxygen 3.3.0 → C2ME default → C2ME 10 threads; round 2 C2ME 10 threads → base → Voxygen 3.3.0 → C2ME default; round 3 C2ME default → C2ME 10 threads → base → Voxygen 3.3.0; round 4 Voxygen 3.3.0 → C2ME default → C2ME 10 threads → base.
+- The host was **not idle** (desktop apps such as Freebuff and Firefox used CPU during the session), so absolute rates drifted between rounds. Interleaving spreads that drift across configurations; medians and full ranges are reported. Zero `Can't keep up` warnings and zero non-Starlight errors occurred in all 16 runs.
+
+### Raw runs
+
+| Configuration | Round | Completed chunks | Window | Chunks/s |
+|---|---:|---:|---:|---:|
+| Voxy World Gen V2 2.2.4 (base, limit 20) | 1 | 1,436 | 35.015 s | 41.01 |
+| | 2 | 1,389 | 35.062 s | 39.62 |
+| | 3 | 1,384 | 35.078 s | 39.45 |
+| | 4 | 1,368 | 35.015 s | 39.07 |
+| **Voxy 2.2.4 median** | | **1,386.5** | | **39.53** |
+| Voxygen Evolved 3.3.0, no C2ME (limit 64) | 1 | 1,822 | 35.015 s | 52.03 |
+| | 2 | 1,678 | 35.047 s | 47.88 |
+| | 3 | 1,661 | 35.031 s | 47.42 |
+| | 4 | 1,660 | 35.000 s | 47.43 |
+| **Voxygen 3.3.0 median** | | **1,669.5** | | **47.66** |
+| Voxygen 3.3.0 + C2ME default (4 threads, limit 64) | 1 | 2,428 | 35.016 s | 69.34 |
+| | 2 | 2,310 | 35.016 s | 65.97 |
+| | 3 | 2,025 | 35.032 s | 57.80 |
+| | 4 | 2,065 | 35.047 s | 58.92 |
+| **Voxygen + C2ME default median** | | **2,187.5** | | **62.45** |
+| Voxygen 3.3.0 + C2ME 10 threads (limit 120) | 1 | 4,091 | 35.031 s | 116.78 |
+| | 2 | 3,977 | 35.016 s | 113.58 |
+| | 3 | 2,992 | 35.109 s | 85.22 |
+| | 4 | 3,267 | 35.000 s | 93.34 |
+| **Voxygen + C2ME 10 threads median** | | **3,622** | | **103.46** |
+
+### Results
+
+| Comparison | Median ratio | Change |
+|---|---:|---:|
+| Voxygen 3.3.0 vs Voxy 2.2.4 | 1.21× | **+20.6%** |
+| Voxygen 3.3.0 + C2ME default vs Voxy 2.2.4 | 1.58× | **+58.0%** |
+| Voxygen 3.3.0 + C2ME default vs Voxygen 3.3.0 | 1.31× | +31.0% |
+| Voxygen 3.3.0 + C2ME 10 threads vs Voxy 2.2.4 | 2.62× | **+161.7%** |
+| Voxygen 3.3.0 + C2ME 10 threads vs Voxygen 3.3.0 | 2.17× | +117.1% |
+| Voxygen 3.3.0 + C2ME 10 threads vs C2ME default | 1.66× | +65.7% |
+
+- **Vanilla path (no C2ME): 1.21× base, consistent across all rounds.** Round ratios (Voxygen 3.3.0 / base) were **1.27, 1.21, 1.20 and 1.21** (range 47.42–52.03 vs base 39.07–41.01). The gain comes from the 3.3.0 worker dispatch fix, batch ticket lifetime and the new default of 64 in-flight chunks instead of 20; Minecraft's generator itself is unchanged and remains CPU-bound.
+- **C2ME default config: 1.58× base (+58.0%) and 1.31× Voxygen alone.** Round ratios vs base were **1.69, 1.67, 1.47 and 1.51**. Simply raising the auto-tuned in-flight limit (64 instead of the old 20 for 4 C2ME threads) keeps C2ME's queue fed even on its heap-limited default parallelism.
+- **C2ME 10 threads: 2.62× base and 2.17× Voxygen alone, above 2× in every round.** Round ratios vs base were **2.85, 2.87, 2.16 and 2.39**; rounds 1–2 approached **2.9×** when the host had more spare CPU, while rounds 3–4 dropped to 2.16–2.39× under heavier background load. **3× was not reached in this session**; x2 is consistent and ~2.9× is the observed best case on this shared 12-thread host.
+- **Why C2ME depth matters:** with 10 threads, C2ME pipelines several worldgen stages per chunk, so 64 in flight (the old formula gave 50 for 10 threads) left the pipeline underfilled. The new `threads × 12` target gives 96 for 8 threads, 120 for 10 and 128 (cap) for 12. C2ME still executes Minecraft's vanilla generator and datapack logic; Voxygen only supplies FULL chunk tickets and tracks completion.
+- **Comparison with the 3.2.0 benchmark (section 2):** that earlier session recorded base 37.02, Voxygen 3.2.0 38.63, C2ME default 46.91 and C2ME 8 threads 57.36 chunks/s. Host load and the C2ME limit differed, so absolute rates are not directly comparable across sections; the interleaved ratios inside each section are the valid comparisons. In section 1, Voxygen alone moved from "within noise" to +20.6%, and C2ME 10 threads reached 2.62× base.
+
+### Tuning checks (not part of the medians)
+
+These shorter runs (20–25 s) were sequential and span different host-load states; they only guided the 3.3.0 defaults and are not used for the headline ratios.
+
+| Check | Measured chunks/s |
+|---|---|
+| 3.3.0 vanilla path, active limit 20 → 40 → 80 (25 s runs) | 30.8 → 35.1 → 37.2 |
+| 3.3.0 + C2ME 8 threads, active limit 40 → 64 → 96 (20 s runs) | 49.8 → 64.5 → 78.9 |
+| 3.3.0 auto-tune, one 20 s run each in a fast-host batch (base 44.7–44.0, 3.3.0 limit 64 = 55.2) | C2ME default (4 threads, limit 48) 74.8; 8 threads (96) 109.3; 10 threads (120) 121.8; 12 threads (128) 108.2; 8 threads manual 128 = 115.4 |
+| 3.3.0 + C2ME 10 threads, active 128 vs 160 (25 s runs on a slower host, base 35.8) | 84.8 vs 82.4; 8 threads active 160 = 80.6 |
+
+- Raising the vanilla limit from 20 to 64 recovers idle generation gaps; beyond ~80 tasks on this host the gain flattens, so 64 is the new default.
+- C2ME keeps improving up to ~96–128 queued chunks; 160 gave no further gain and only increases memory use, hence the 128 cap.
+- 12 C2ME threads (cap 128) was slower than 10 threads (120) on this 12-logical-core host in the fast-host batch, likely from thread contention. On a 12-core machine, `globalExecutorParallelism = 8` to `10` is the recommended range. C2ME's default parallelism is computed from CPU count and heap; under `-Xmx3G` it is only 4 threads, which is why the 10-thread figures require editing `config/c2me.toml`.
+
+### Not measured in game
+
+- No Voxy or Tellus jar was installed on the benchmark server, so Voxy ingestion/rendering, client FPS and C2ME + Tellus remain untested in game.
+- C2ME's default parallelism depends on CPU count and heap. The 10-thread figure uses a `globalExecutorParallelism = 10` override in `config/c2me.toml`; results on other hardware and with a larger heap will differ.
+- No GUI client was used. Throughput is counted from the persisted `voxy_gen_*.bin` chunk count on a dedicated server with an unmodded bot.
+
+### Reproduction sketch
+
+1. Install a Fabric 1.21.11 server (Loader 0.18.3) with Fabric API 0.141.1; set `online-mode=false`, `level-seed=424242`, `view-distance=4`, `simulation-distance=4`, `allow-nether=false`, `spawn-protection=0`.
+2. Start it once with only Fabric API, join with a Mineflayer 4.39.1 bot, wait 15 s, stop, and keep the world as a template (remove any `voxy_gen_*.bin`).
+3. For each run: copy the template, clear `config/`, put the tested jar (plus C2ME if applicable) in `mods/`, start the server with `-Xms1G -Xmx3G`, join an unmodded bot, wait 35 s after spawn, send `stop`, and read the big-endian chunk count from the first 4 bytes of `world/voxy_gen_*.bin`.
+4. Interleave four configurations over four rounds and take the median of each. Use `maxActiveTasks=64` for Voxygen 3.3.0 (new default; the base has its own 20 default). For the C2ME 10-thread series, let C2ME generate `config/c2me.toml` once, then set `globalExecutorParallelism = 10` for those runs. Check the startup log for the `C2ME detected ... (executor parallelism: N, active task limit: M)` line (`64` for the default 4-thread series, `120` for 10 threads).
+
+## 2. 3.2.0 benchmark (previous; superseded by section 1)
 
 ### Protocol
 
 - Dedicated Fabric server: **Minecraft 1.21.11**, Fabric Loader 0.18.3, Fabric API 0.141.1, Temurin **JDK 21** (build 21.0.12.1), `-Xms1G -Xmx3G`.
-- No Tellus, no Voxy and no other mod on the server: only Fabric API and the Voxygen Evolved jar under test. World generation is therefore 100% Minecraft vanilla.
+- Only Fabric API and the tested mod jar (plus C2ME for the C2ME runs) are installed. No Voxy, no Tellus, no other mod.
+- Jars under test:
+  - **Voxy base:** official Modrinth release `Voxy World Gen V2-1.21.11-2.2.4.jar` (`Voxy World Gen V2` 2.2.4, SHA-256 `496ec80b5e36040b8d531b82efff85b8e48611f83970b5a6605e999d6ab2e248`).
+  - **Voxygen:** `voxygen-evolved-1.21.11-3.2.0.jar` (SHA-256 `f6b4ec4ecbb8735dd6efb59c95564243a0c560ae4c0427ac90666a88277f8b59`).
+  - **C2ME:** `c2me-fabric-mc1.21.11-0.3.6.0.0.jar` (0.3.6.0.0+1.21.11, SHA-256 `0f058d35605fcccdf197e5a90774034ae6ecdf273f34c315ddcd48f50631ddff`).
 - One pre-generated **template world** (seed `424242`, normal overworld, `view-distance=4`, `simulation-distance=4`, `online-mode=false`, `spawn-protection=0`, `allow-nether=false`) was created once with Fabric API only. Every run starts from a fresh copy of that template with `world/voxy_gen_*.bin` removed.
-- A headless **Mineflayer 4.39.1** bot named `BenchBot` (Minecraft 1.21.11, offline auth) joins at world spawn `(-9.5, 112, 1.5)`. It does **not** install or announce any Voxygen channel, so it behaves like an unmodded client.
-- The generation window starts when the bot spawns and lasts **35 s**. The server is then stopped with `/stop`. Throughput is the number of completed chunks persisted by Voxygen in `world/voxy_gen_minecraft_dimension _ minecraft_overworld.bin` divided by the measured window (35.00–35.01 s).
-- For each version: fresh default config (`generationRadius=128`, `maxActiveTasks=20`). Three consecutive runs on an otherwise idle host. **Voxygen Evolved 3.0.0** is the jar built before the 3.1.0 changes; **3.1.0** is the final jar from this repository.
+- A headless **Mineflayer 4.39.1** bot named `BenchBot` (Minecraft 1.21.11, offline auth) joins at world spawn `(9.50, 111.00, 8.50)`. It does not install or announce any Voxygen channel, so it behaves like an unmodded client.
+- The generation window starts when the bot spawns and lasts **35 s**. The server is then stopped with `/stop`. Throughput is the big-endian chunk count in the first 4 bytes of `world/voxy_gen_minecraft_dimension _ minecraft_overworld.bin` divided by the measured window (35.000–35.094 s).
+- Fresh default config per run: `generationRadius=128`, `maxActiveTasks=20`. Voxygen's `c2meAutoTune` stays at its default `true`.
+- **C2ME default series:** C2ME generates its own `config/c2me.toml` (`version = 3`, `globalExecutorParallelism = "default"`). Under `-Xmx3G` on this 12-core host, C2ME evaluates this to **4 threads**; Voxygen's auto-tune keeps the effective limit at `max(20, 4 × 5) = 20`. The startup log confirmed `C2ME detected (0.3.6.0.0+1.21.11) ... (executor parallelism: 4, active task limit: 20)` on every default-series run.
+- **C2ME 8-thread series:** the same generated config with `globalExecutorParallelism = 8`; Voxygen raises the effective limit to **40**. Startup logs confirmed `(executor parallelism: 8, active task limit: 40)` on every 8-thread run.
+- **4 runs per configuration (16 runs total), interleaved** in 4 rounds of 35 s with rotating order: round 1 base → Voxygen → C2ME default → C2ME 8 threads; round 2 C2ME 8 threads → base → Voxygen → C2ME default; round 3 C2ME default → C2ME 8 threads → base → Voxygen; round 4 base → Voxygen → C2ME default → C2ME 8 threads.
+- The host was **not idle**: desktop applications (Freebuff, Firefox, etc.) were using CPU during the session, so absolute throughput moved between minutes. Interleaving spreads that drift across configurations; medians and full ranges are reported. Zero `Can't keep up` warnings and zero non-Starlight errors occurred in all 16 runs.
 
 ### Raw runs
 
-| Version | Run | Completed chunks | Window | Chunks/s | "Can't keep up" warnings |
-|---|---:|---:|---:|---:|---:|
-| 3.0.0 (before) | 1 | 1,112 | 35.004 s | 31.77 | 0 |
-| 3.0.0 (before) | 2 | 1,043 | 35.006 s | 29.79 | 0 |
-| 3.0.0 (before) | 3 | 1,017 | 35.005 s | 29.05 | 1 (2,432 ms behind, 4 s after join) |
-| **3.0.0 median** | | **1,043** | **35.005 s** | **29.79** | |
-| 3.1.0 (after) | 1 | 1,456 | 35.003 s | 41.60 | 0 |
-| 3.1.0 (after) | 2 | 1,520 | 35.001 s | 43.43 | 0 |
-| 3.1.0 (after) | 3 | 1,536 | 35.008 s | 43.88 | 0 |
-| **3.1.0 median** | | **1,520** | **35.004 s** | **43.43** | |
+| Configuration | Round | Completed chunks | Window | Chunks/s |
+|---|---:|---:|---:|---:|
+| Voxy World Gen V2 2.2.4 (base) | 1 | 1,844 | 35.016 s | 52.66 |
+| | 2 | 1,243 | 35.000 s | 35.51 |
+| | 3 | 1,319 | 35.047 s | 37.64 |
+| | 4 | 1,274 | 35.000 s | 36.40 |
+| **Voxy 2.2.4 median** | | **1,296.5** | | **37.02** |
+| Voxygen Evolved 3.2.0, no C2ME | 1 | 1,664 | 35.000 s | 47.54 |
+| | 2 | 1,280 | 35.000 s | 36.57 |
+| | 3 | 1,280 | 35.094 s | 36.47 |
+| | 4 | 1,424 | 35.000 s | 40.69 |
+| **Voxygen 3.2.0 median** | | **1,352** | | **38.63** |
+| Voxygen 3.2.0 + C2ME default (4 threads, limit 20) | 1 | 1,620 | 35.000 s | 46.29 |
+| | 2 | 1,612 | 35.031 s | 46.02 |
+| | 3 | 1,664 | 35.016 s | 47.52 |
+| | 4 | 1,872 | 35.000 s | 53.49 |
+| **Voxygen + C2ME default median** | | **1,642** | | **46.91** |
+| Voxygen 3.2.0 + C2ME 8 threads (limit 40) | 1 | 2,061 | 35.000 s | 58.89 |
+| | 2 | 1,992 | 35.000 s | 56.91 |
+| | 3 | 2,025 | 35.031 s | 57.81 |
+| | 4 | 1,948 | 35.047 s | 55.58 |
+| **Voxygen + C2ME 8 threads median** | | **2,008.5** | | **57.36** |
 
-**Median throughput: 29.79 → 43.43 chunks/s = 1.46× (+45.8%).** Per-run speedups were 1.31×, 1.46× and 1.51×; the ratio of medians is 43.43 / 29.79 = 1.458×, and the ratio of median chunk counts is 1,520 / 1,043 = 1.457×.
+### Results
 
-### Variance and the 48-active-task experiment
+| Comparison | Median ratio | Change |
+|---|---:|---:|
+| Voxygen 3.2.0 vs Voxy 2.2.4 | 1.04× | +4.3%, **within run-to-run noise** |
+| Voxygen + C2ME default vs Voxy 2.2.4 | 1.27× | **+26.7%** |
+| Voxygen + C2ME default vs Voxygen 3.2.0 | 1.21× | +21.4% |
+| Voxygen + C2ME 8 threads vs Voxy 2.2.4 | 1.55× | **+54.9%** |
+| Voxygen + C2ME 8 threads vs Voxygen 3.2.0 | 1.49× | +48.5% |
+| Voxygen + C2ME 8 threads vs C2ME default | 1.22× | +22.3% |
 
-- Throughput moves with host load and chunk mix. Across all exploratory 3.1.0 runs at 20 active tasks (including shorter 25–30 s runs during development), results ranged from **35.7 to 48.0 chunks/s**. Every canonical run of 3.1.0 was faster than every canonical run of 3.0.0 (minimum 41.60 vs maximum 31.77).
-- A variant with `maxActiveTasks=48` was measured on the same protocol: 38.85, 50.28 and 40.68 chunks/s → median **40.68 chunks/s** (median 1,424 chunks). It did not beat the default of 20 (43.43 median), so **3.1.0 keeps the existing default of 20**. Users can still raise it in the config.
+- **Voxy base vs Voxygen alone:** no measurable winner without C2ME. The medians differ by +4.3% in favor of Voxygen, but the per-round pairs do not agree: round ratios (Voxygen / base) were **0.90, 1.03, 0.97 and 1.12**, and the two ranges overlap widely (base 35.51–52.66; Voxygen 36.47–47.54). Voxygen Evolved 3.2.0 is therefore **not** measurably faster than the official Voxy World Gen V2 2.2.4 release on the vanilla path in this test.
+- **Why this differs from the earlier 1.46× claim:** the previous benchmark compared Voxygen Evolved **3.1.0 against the older internal 3.0.0 jar** in a different harness (section 3). Official Voxy World Gen V2 **2.2.4** is the published release before the upstream networking refactor and performed at a level similar to (or slightly above) Voxygen 3.2.0 alone here.
+- **C2ME** keeps Minecraft's vanilla generator and datapack behaviour; the gain comes from C2ME running vanilla generation stages in parallel while Voxygen supplies queued FULL chunk tickets and raises its limit to match. The default C2ME gain is consistent: **+27%** over the base median in the interleaved series, and +19% over base in a separate sequential 3-run batch (below). The 8-thread gain depends on free CPU: **+55%** over base in this shared-host series, and up to about 2× in a lighter-load single probe (below).
 
-### LOD traffic
+### Host load and supporting runs
 
-**Unmodded bot (same runs as above).** In 3.0.0, `broadcastLODData` serialized every chunk and sent it to every nearby player even when the client had not registered the Voxygen network channel. The bot's 5-second packet counters showed roughly **5,000–5,600 packets / 127–142 MB per 35 s run** (last logged interval: 5,615 packets / 141,654,894 bytes in run 1; 5,158 / 129,803,747 in run 2; 5,033 / 126,679,935 in run 3). In 3.1.0 the bot received **0 LOD packets / 0 bytes**: `ServerPlayNetworking.canSend(player, LODDataPayload.TYPE)` is checked before any section is serialized.
+The absolute speed of this host changed during the session because other applications were running. Two extra observations help interpret the spread:
 
-**Modded-channel bot (separate radius-10 test).** To verify that real Voxygen clients still receive data and to measure duplicate traffic, a second test used `generationRadius=10`, `maxActiveTasks=20`, 20 s, and a bot that announced `voxyworldgenv2:lod_data` through `minecraft:register` after spawning. Both runs completed exactly 464 chunks and 2,180 region entries.
-
-| Version | LOD packets received (last 5 s log at 20 s) | Bytes received | Chunks completed |
-|---|---:|---:|---:|
-| 3.0.0 | 2,766 | 68,636,941 (68.6 MB) | 464 |
-| 3.1.0 | 1,710 | 36,746,753 (36.7 MB) | 464 |
-| **Change** | **−38.2%** | **−46.5%** | unchanged |
-
-The reduction comes from marking a chunk as synced once `broadcastLODData` has sent it (3.0.0 left those chunks unmarked, so its catch-up sync pass sent completed far chunks a second time) and from reusing one scratch buffer per chunk while skipping empty light layers. The 3.1.0 modded-channel run still delivers LOD data normally; the 20 s throughput was identical (23.18 chunks/s both, limited by the test bot and network).
-
-### What produced the vanilla-path gain
-
-1. **Recipient-first LOD delivery:** check `ServerPlayNetworking.canSend` and singleplayer locality before calling `buildSections`. No serialization or packet is produced for clients that cannot receive LOD data.
-2. **Singleplayer loopback skip (generation/sync broadcasts):** when the integrated server's `VoxyIntegration.ingestChunk` succeeds (a live local Voxy instance accepted the chunk), the local player is marked synced and no loopback packet, client decode or duplicate Voxy ingest is sent for background generation/sync broadcasts. If Voxy did not accept the chunk, the network path remains the fallback. The `onChunkLoad` refresh path for already-loaded chunks (issues #40/#50) is intentionally unchanged, so it can still send a chunk to the local player.
-3. **No duplicate catch-up sync:** both `broadcastLODData` and `sendLODData` record synced chunks, and the worker's sync pass skips players that cannot receive data or are served locally.
-4. **Correct in-flight batch accounting (3.0.0 bug):** when a 4×4 batch was only partly dispatched because the semaphore was full, 3.0.0 re-planned the same batch and immediately called `onSuccess` on chunks that were still generating. Those chunks were counted as completed/skipped before their vanilla future finished. 3.1.0 keeps them pending until their future completes and releases a batch only when no chunk of it is in flight.
-5. **Accurate F3 rate:** skipped chunks (already present) no longer count toward the throughput rate.
-6. **Less polling:** the worker blocks on the task semaphore for up to 500 ms instead of waking every 50 ms to re-plan while saturated.
-7. **Cheaper serialization and client decode:** one Netty scratch buffer per chunk instead of two buffers and two wrappers per section; empty light layers are sent as `null`; the client caches its `PalettedContainerFactory` per `RegistryAccess` instead of rebuilding it for every section.
+- **Sequential 3-run batch earlier in the session** (not interleaved): base 39.39 / 39.43 / 39.54 → median **39.43 chunks/s**; Voxygen 36.57 / 37.49 / 37.44 → median **37.44** (−5.0% vs base); C2ME default 46.89 / 46.13 / 49.26 → median **46.89** (+18.9% vs base); C2ME 8 threads 60.86 / 65.83 / 62.29 → median **62.29** (+58.0% vs base). This agrees with the interleaved result: base and Voxygen are close (base slightly ahead here), C2ME default is ~20–27% ahead of base, and the 8-thread gain grows when the CPU is less busy.
+- **Single lighter-load probe** (one run per configuration, not part of the medians): base 52.46, Voxygen 50.33, C2ME default 65.77, C2ME 8 threads **104.64 chunks/s** (2.0× base). It shows that the 8-thread series can scale much further when the host has idle cores, but it is not a controlled 4-run median.
+- In all runs, C2ME logs its usual non-fatal `ClassNotFoundException` warning for Starlight's `ca.spottedleaf.starlight.common.thread.SchedulingUtil` when Starlight is absent. No Voxygen errors occurred.
 
 ### Not measured in game
 
-- The **singleplayer generation/sync loopback skip** and the **cached client `PalettedContainerFactory`** are not part of the dedicated-server numbers above and were not exercised in a GUI client session in this workspace. They should be confirmed in a real singleplayer/multiplayer client run. The `onChunkLoad` refresh path is outside this skip.
-- No **Voxy** or **Tellus** jar was installed on the benchmark server, so Voxy conversion/mip work and client rendering are outside these timings.
-- Throughput varies with hardware and host load; treat 1.46× as the median of this machine's 3-run comparison, not a universal constant.
+- No Voxy or Tellus jar was installed on the benchmark server, so Voxy ingestion/rendering, client FPS and C2ME + Tellus remain untested in game.
+- C2ME's default parallelism depends on CPU count and heap. The 8-thread figure uses a `globalExecutorParallelism = 8` override in `config/c2me.toml`; results on other hardware and with a larger heap will differ.
+- No GUI client was used. Throughput is counted from the persisted `voxy_gen_*.bin` chunk count on a dedicated server with an unmodded bot.
 
 ### Reproduction sketch
 
-1. Install a Fabric 1.21.11 server (Loader 0.18.3) with Fabric API 0.141.1; set `online-mode=false`, `level-seed=424242`, `view-distance=4`, `simulation-distance=4`.
-2. Start it once with only Fabric API, join with a Mineflayer 4.39.1 bot at world spawn, wait 15 s, stop, and keep the world as a template (remove any `voxy_gen_*.bin`).
-3. For each run: copy the template, add the Voxygen Evolved jar, remove the config to get defaults, start the server, join an unmodded bot, wait 35 s after spawn, send `stop`, and read the big-endian chunk count from the first 4 bytes of `world/voxy_gen_*.bin`.
-4. For the modded-channel check, send `custom_payload` with channel `minecraft:register` and data `voxyworldgenv2:lod_data\0` after spawning, and count incoming `voxyworldgenv2:lod_data` payloads.
+1. Install a Fabric 1.21.11 server (Loader 0.18.3) with Fabric API 0.141.1; set `online-mode=false`, `level-seed=424242`, `view-distance=4`, `simulation-distance=4`, `allow-nether=false`, `spawn-protection=0`.
+2. Start it once with only Fabric API, join with a Mineflayer 4.39.1 bot, wait 15 s, stop, and keep the world as a template (remove any `voxy_gen_*.bin`).
+3. For each run: copy the template, clear `config/`, put the tested jar (plus C2ME if applicable) in `mods/`, start the server with `-Xms1G -Xmx3G`, join an unmodded bot, wait 35 s after spawn, send `stop`, and read the big-endian chunk count from the first 4 bytes of `world/voxy_gen_*.bin`.
+4. Interleave four configurations over four rounds and take the median of each. For C2ME 8 threads, let C2ME generate `config/c2me.toml` once, then set `globalExecutorParallelism = 8` for those runs. Check the startup log for the `C2ME detected ... (executor parallelism: N, active task limit: M)` line.
 
-## 2. Tellus fast path and VoxyGen reference
+## 3. Historical runs (old harness; superseded)
 
-The Tellus Rust path was not changed in 3.1.0. The results below are the 3.0.0 measurements kept for reference. They use different inputs and are **not** directly comparable to the vanilla server numbers above.
+These measurements predate sections 1–2. They used a different template world and sequential (non-interleaved) runs, so their absolute numbers are not directly comparable to section 1.
+
+### 3.0.0 vs 3.1.0 vanilla path
+
+| Version | Runs (chunks/s) | Median | Median chunks per 35 s | Speedup |
+|---|---|---:|---:|---:|
+| Voxygen Evolved 3.0.0 (internal pre-3.1.0 jar) | 31.77 / 29.79 / 29.05 | **29.79** | 1,043 | — |
+| Voxygen Evolved 3.1.0 | 41.60 / 43.43 / 43.88 | **43.43** | 1,520 | **1.46× (+45.8%)** |
+
+- In that comparison, 3.0.0 serialized and sent LOD data for every nearby chunk even to an unmodded client: about 5,000–5,600 packets / 127–142 MB per 35 s run, versus 0 packets in 3.1.0 after checking `ServerPlayNetworking.canSend` first. In a separate radius-10 modded-channel test, packets fell from 2,766 / 68.6 MB to 1,710 / 36.7 MB (−38% packets, −46% bytes), with both runs completing 464 chunks.
+- 3.1.0 also fixed in-flight batch accounting, blocked on the semaphore for up to 500 ms instead of polling every 50 ms, and reused serialization buffers. The official 2.2.4 base in section 1 does not behave like the internal 3.0.0 jar: against 2.2.4, Voxygen 3.2.0 alone is not measurably faster in the new interleaved test.
+
+### First C2ME series (sequential, 3 runs each)
+
+| Configuration | Effective limit | Median chunks/s | Runs (chunks/s) |
+|---|---:|---:|---|
+| Voxygen Evolved 3.2.0, no C2ME | 20 | 43.43 | 43.43 (1 run) |
+| + C2ME, default parallelism 4 (`-Xmx3G`) | 20 | 62.00 | 63.09 / 58.06 / 62.00 |
+| + C2ME, parallelism 8 | 40 | 82.97 | 82.97 / 80.20 / 87.89 |
+| + C2ME, parallelism 10 | 50 | 86.89 | 89.31 / 82.29 / 86.89 |
+
+That series used the old template and a different host-load state. A 64-task tuning check (parallelism 8: median 74.94; parallelism 10: median 92.28) did not support always using 64 tasks, so 3.2.0 kept `C2ME threads × 5` capped at 64 (3.3.0 replaces this with `C2ME threads × 12` capped at 128). The earlier C2ME integration also exposed a shutdown race (`NullPointerException` in `ChunkGenerationManager.whenCompleteAsync(..., server)`), fixed in 3.2.0 and absent from all section 1 runs.
+
+## 4. Tellus fast path and VoxyGen reference
+
+The Tellus Rust path was not changed in 3.1.0, 3.2.0 or 3.3.0. The results below are the 3.0.0 measurements kept for reference. They use different inputs and are **not** directly comparable to the vanilla server numbers above.
 
 | | VoxyGen (`voxygen-26.3-3.0.0.jar`) | Voxygen Evolved (Tellus path, offline) |
 |---|---|---|
