@@ -220,3 +220,5 @@ Voxygen Evolved is not affiliated with or endorsed by the Voxy or Tellus authors
 ## License
 
 CUSTOM. Read the full terms in [LICENSE](LICENSE).
+
+# Fuck retrictive licenses!
