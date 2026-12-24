@@ -56,7 +56,7 @@ The mod does **not** fork, copy or shade Voxy. The official Voxy jar stays an ex
 
 ![Voxy 2.2.4 vs Voxygen Evolved 3.3.0 vs Voxygen + C2ME benchmark](docs/benchmark-comparison.png)
 
-Measured on a shared 12-core Windows host on December 24, 2026: Fabric 1.21.11 server (Loader 0.18.3, Fabric API 0.141.1, Java 21, `-Xmx3G`), no Tellus, no Voxy and no other worldgen mod, fresh copy of one seed-424242 template world per run, unmodded Mineflayer 4.39.1 bot at spawn, 35 s per run. Throughput is the completed chunk count persisted in `voxy_gen_*.bin`. Four runs per configuration were interleaved in 4 rotating rounds (16 runs total); medians are reported.
+Measured on December 24, 2026 on a shared desktop PC: **AMD Ryzen 5 5500** (6 cores / 12 threads), **32 GB DDR4-3200**, AMD Radeon RX 5600 XT, Windows 10 Pro (10.0.19045), Temurin JDK 21.0.12.1; Fabric 1.21.11 server (Loader 0.18.3, Fabric API 0.141.1, `-Xms1G -Xmx3G`), no Tellus, no Voxy and no other worldgen mod, fresh copy of one seed-424242 template world per run, unmodded Mineflayer 4.39.1 bot at spawn, 35 s per run. Throughput is the completed chunk count persisted in `voxy_gen_*.bin`. Four runs per configuration were interleaved in 4 rotating rounds (16 runs total); medians are reported.
 
 | Configuration | In-flight limit | Throughput median (chunks/s) | Runs (chunks/s) | vs Voxy 2.2.4 base |
 |---|---:|---:|---|---:|

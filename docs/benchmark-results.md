@@ -1,6 +1,6 @@
 # Benchmarks: Voxy World Gen V2 2.2.4 vs Voxygen Evolved 3.3.0 (+ C2ME)
 
-Recorded on **December 24, 2026** on one Windows machine with **12 logical cores**. Section 1 is the current benchmark for **Voxygen Evolved 3.3.0**: the official **Voxy World Gen V2 2.2.4** release (base) vs **Voxygen Evolved 3.3.0** vs **Voxygen Evolved 3.3.0 + C2ME 0.3.6.0.0** (default and 10 threads). Section 2 keeps the earlier 3.2.0 benchmark from the same harness. Section 3 keeps the older 3.0.0 → 3.1.0 and first C2ME measurements for history; they used a different template world and are not directly comparable. Section 4 keeps the older Tellus/Rust reference numbers.
+Recorded on **December 24, 2026** on one Windows PC: **AMD Ryzen 5 5500** (6 cores / 12 threads), **32 GB DDR4-3200** (2×16 GB), AMD Radeon RX 5600 XT, Windows 10 Pro (10.0.19045), Temurin JDK 21.0.12.1. Section 1 is the current benchmark for **Voxygen Evolved 3.3.0**: the official **Voxy World Gen V2 2.2.4** release (base) vs **Voxygen Evolved 3.3.0** vs **Voxygen Evolved 3.3.0 + C2ME 0.3.6.0.0** (default and 10 threads). Section 2 keeps the earlier 3.2.0 benchmark from the same harness. Section 3 keeps the older 3.0.0 → 3.1.0 and first C2ME measurements for history; they used a different template world and are not directly comparable. Section 4 keeps the older Tellus/Rust reference numbers.
 
 ![Benchmark comparison chart](benchmark-comparison.png)
 
@@ -8,7 +8,7 @@ Recorded on **December 24, 2026** on one Windows machine with **12 logical cores
 
 ### Protocol
 
-- Same dedicated Fabric server and harness as section 2: **Minecraft 1.21.11**, Fabric Loader 0.18.3, Fabric API 0.141.1, Temurin **JDK 21** (build 21.0.12.1), `-Xms1G -Xmx3G`, 12 logical cores on Windows.
+- Same dedicated Fabric server and harness as section 2: **Minecraft 1.21.11**, Fabric Loader 0.18.3, Fabric API 0.141.1, Temurin **JDK 21** (build 21.0.12.1), `-Xms1G -Xmx3G`. Host: **AMD Ryzen 5 5500** (6 cores / 12 threads), **32 GB DDR4-3200** (2×16 GB), AMD Radeon RX 5600 XT, Windows 10 Pro (10.0.19045).
 - Only Fabric API and the tested mod jar (plus C2ME for the C2ME runs) are installed. No Voxy, no Tellus, no other mod.
 - Jars under test:
   - **Voxy base:** official Modrinth release `Voxy World Gen V2-1.21.11-2.2.4.jar` (SHA-256 `496ec80b5e36040b8d531b82efff85b8e48611f83970b5a6605e999d6ab2e248`).
