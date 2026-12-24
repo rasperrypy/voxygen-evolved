@@ -1,8 +1,11 @@
+
+
+<h1 align="center">Voxygen Evolved</h1>
+
+<img width="96" height="96" alt="logo" src="https://github.com/user-attachments/assets/39adc72a-39a8-41fc-9b7a-c9f476dbb3f5" />
 <p align="center">
   <img src="src/main/resources/logo.png" width="132" alt="Voxygen Evolved logo">
 </p>
-
-<h1 align="center">Voxygen Evolved</h1>
 
 <p align="center">
   <strong>Optimized vanilla and Rust-accelerated background chunk generation for Voxy.</strong><br>
