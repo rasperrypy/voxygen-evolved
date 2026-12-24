@@ -12,8 +12,26 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.core.Holder;
+import net.minecraft.core.RegistryAccess;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
 
 public class NetworkClientHandler {
+
+    // Rebuilding a PalettedContainerFactory for every section was a large allocation hotspot.
+    private static volatile RegistryAccess cachedRegistryAccess;
+    private static volatile PalettedContainerFactory cachedFactory;
+
+    private static PalettedContainerFactory factoryFor(ClientLevel level) {
+        RegistryAccess access = level.registryAccess();
+        PalettedContainerFactory factory = cachedFactory;
+        if (factory == null || cachedRegistryAccess != access) {
+            factory = PalettedContainerFactory.create(access);
+            cachedRegistryAccess = access;
+            cachedFactory = factory;
+        }
+        return factory;
+    }
     
     public static void init() {
         ClientPlayNetworking.registerGlobalReceiver(NetworkHandler.HandshakePayload.TYPE, (payload, context) -> {
@@ -48,24 +66,24 @@ public class NetworkClientHandler {
         }
         NetworkState.incrementReceived(bytes);
 
+        PalettedContainerFactory factory = factoryFor(level);
+        RegistryAccess registryAccess = level.registryAccess();
         for (NetworkHandler.LODDataPayload.SectionData sectionData : payload.sections()) {
-            io.netty.buffer.ByteBuf statesRaw = io.netty.buffer.Unpooled.wrappedBuffer(sectionData.states());
-            io.netty.buffer.ByteBuf biomesRaw = io.netty.buffer.Unpooled.wrappedBuffer(sectionData.biomes());
+            ByteBuf statesRaw = Unpooled.wrappedBuffer(sectionData.states());
+            ByteBuf biomesRaw = Unpooled.wrappedBuffer(sectionData.biomes());
             try {
-                // recreate section using PalettedContainerFactory
-                PalettedContainerFactory factory = PalettedContainerFactory.create(level.registryAccess());
                 LevelChunkSection section = new LevelChunkSection(factory);
                 
                 // we need to read the states and biomes back using RegistryFriendlyByteBuf for palette consistency
                 net.minecraft.network.RegistryFriendlyByteBuf statesBuf = new net.minecraft.network.RegistryFriendlyByteBuf(
-                    new net.minecraft.network.FriendlyByteBuf(statesRaw), 
-                    level.registryAccess()
+                    statesRaw,
+                    registryAccess
                 );
                 ((PalettedContainer<BlockState>) section.getStates()).read(statesBuf);
                 
                 net.minecraft.network.RegistryFriendlyByteBuf biomesBuf = new net.minecraft.network.RegistryFriendlyByteBuf(
-                    new net.minecraft.network.FriendlyByteBuf(biomesRaw), 
-                    level.registryAccess()
+                    biomesRaw,
+                    registryAccess
                 );
                 ((PalettedContainer<Holder<Biome>>) section.getBiomes()).read(biomesBuf);
                 

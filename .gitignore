@@ -26,6 +26,8 @@ replay_pid*
 build/
 .gradle/
 run/
+logs/
+native/voxygen_core/target/
 
 # IDE
 .idea/

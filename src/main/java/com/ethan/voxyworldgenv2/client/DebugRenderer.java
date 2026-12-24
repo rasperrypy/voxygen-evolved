@@ -2,7 +2,9 @@ package com.ethan.voxyworldgenv2.client;
 
 import com.ethan.voxyworldgenv2.core.ChunkGenerationManager;
 import com.ethan.voxyworldgenv2.integration.VoxyIntegration;
+import com.ethan.voxyworldgenv2.nativebridge.RustChunkBridge;
 import com.ethan.voxyworldgenv2.stats.GenerationStats;
+import com.ethan.voxyworldgenv2.stats.NativeStats;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -61,25 +63,34 @@ public final class DebugRenderer {
         
         if (isLocal) {
             // SINGLEPLAYER
-            lineList.add("§6[voxy worldgen v2] " + status);
+            lineList.add("§6[Voxygen Evolved] " + status);
             lineList.add("§7completed: §a" + formatNumber(stats.getCompleted()));
             lineList.add("§7skipped: §f" + formatNumber(stats.getSkipped()));
             lineList.add("§7remaining: §e" + formatNumber(remaining) + " §8(" + eta + ")");
             lineList.add("§7active: §b" + manager.getActiveTaskCount());
             lineList.add("§7rate: §f" + String.format("%.1f", rate) + " c/s");
             lineList.add("§7voxy: " + (VoxyIntegration.isVoxyAvailable() ? "§aenabled" : "§cdisabled"));
+            if (!RustChunkBridge.isAvailable()) {
+                lineList.add("§7native: §cunavailable §8(vanilla path)");
+            } else {
+                long built = NativeStats.getChunksBuilt();
+                lineList.add(built > 0
+                        ? String.format("§7native: §arust §8(%.1f ms/chunk, %s)",
+                                NativeStats.getAverageMillis(), formatNumber(built))
+                        : "§7native: §arust");
+            }
         } else if (isVoxyServer) {
             // MULTIPLAYER
             double netRate = com.ethan.voxyworldgenv2.network.NetworkState.getReceiveRate();
             double bwRate = com.ethan.voxyworldgenv2.network.NetworkState.getBandwidthRate();
-            lineList.add("§6[voxy worldgen v2] §aconnected");
+            lineList.add("§6[Voxygen Evolved] §aconnected");
             lineList.add("§7rate: §f" + String.format("%.1f", netRate) + " c/s");
             lineList.add("§7bandwidth: §f" + formatBytes((long) bwRate) + "/s");
             lineList.add("§7received: §b" + formatNumber(com.ethan.voxyworldgenv2.network.NetworkState.getChunksReceived()) + " §8(" + formatBytes(com.ethan.voxyworldgenv2.network.NetworkState.getBytesReceived()) + ")");
             lineList.add("§7voxy: " + (VoxyIntegration.isVoxyAvailable() ? "§aenabled" : "§cdisabled"));
         } else {
             // MULTIPLAYER
-            lineList.add("§6[voxy worldgen v2] §7voxy-server: §coffline");
+            lineList.add("§6[Voxygen Evolved] §7voxy-server: §coffline");
             lineList.add("§7voxy: " + (VoxyIntegration.isVoxyAvailable() ? "§aenabled" : "§cdisabled"));
         }
         

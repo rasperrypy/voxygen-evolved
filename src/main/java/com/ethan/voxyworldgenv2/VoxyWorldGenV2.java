@@ -17,7 +17,7 @@ public class VoxyWorldGenV2 implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        LOGGER.info("voxy world gen v2 initializing");
+        LOGGER.info("Voxygen Evolved initializing");
         com.ethan.voxyworldgenv2.core.Config.load();
         NetworkHandler.init();
         

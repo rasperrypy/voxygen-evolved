@@ -2,11 +2,13 @@
   "schemaVersion": 1,
   "id": "voxyworldgenv2",
   "version": "${version}",
-  "name": "Voxy World Gen V2",
-  "description": "Optimized passive chunk generation with Voxy integration",
+  "name": "${mod_name}",
+  "description": "Voxygen Evolved: optimized vanilla and Rust-accelerated Tellus background chunk generation with direct Voxy ingestion. Drop-in compatible with the Voxy jar and existing Voxy World Gen V2 configs.",
   "authors": [
-    "iSeeEthan"
+    "iSeeEthan",
+    "Voxygen Evolved"
   ],
+  "contributors": [],
   "contact": {},
   "license": "CUSTOM",
   "icon": "logo.png",
@@ -32,6 +34,7 @@
     "fabric-api": "*"
   },
   "suggests": {
-    "voxy": "*"
+    "voxy": "*",
+    "tellus": "*"
   }
 }

@@ -19,10 +19,6 @@ public final class Config {
     public static void load() {
         if (!Files.exists(CONFIG_PATH)) {
             // auto-configure for first run
-            int cores = Runtime.getRuntime().availableProcessors();
-            long maxMemory = Runtime.getRuntime().maxMemory() / (1024 * 1024); // mb
-            
-            // scale based on hardware
             DATA.maxActiveTasks = 20;
             DATA.generationRadius = 128; // standard default
             
@@ -32,6 +28,8 @@ public final class Config {
         
         try (var reader = Files.newBufferedReader(CONFIG_PATH)) {
             DATA = GSON.fromJson(reader, ConfigData.class);
+            if (DATA == null) DATA = new ConfigData();
+            if (DATA.maxActiveTasks <= 0) DATA.maxActiveTasks = 20;
         } catch (IOException e) {
             VoxyWorldGenV2.LOGGER.error("failed to load config", e);
         }

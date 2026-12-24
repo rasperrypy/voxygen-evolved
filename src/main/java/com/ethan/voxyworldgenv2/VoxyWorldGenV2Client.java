@@ -13,7 +13,7 @@ public class VoxyWorldGenV2Client implements ClientModInitializer {
     
     @Override
     public void onInitializeClient() {
-        VoxyWorldGenV2.LOGGER.info("initializing voxy world gen v2 client");
+        VoxyWorldGenV2.LOGGER.info("initializing Voxygen Evolved client");
         
         // debug hud renderer
         HudRenderCallback.EVENT.register(DebugRenderer::render);

@@ -45,7 +45,7 @@ public class ChunkUpdateTracker {
             ChunkPos pos = new ChunkPos(posLong);
             LevelChunk chunk = level.getChunkSource().getChunk(pos.x, pos.z, false);
             if (chunk != null) {
-                NetworkHandler.broadcastLODData(chunk);
+                NetworkHandler.broadcastLODData(chunk, false);
             }
         }
         

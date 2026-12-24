@@ -31,7 +31,9 @@ public class GenerationStats {
             long secondsPassed = (now - lastTickTime) / 1000;
             if (secondsPassed < 1) return; // should not happen given the if check, but safety
             
-            long currentTotal = chunksCompleted.get() + chunksSkipped.get();
+            // Only genuinely generated chunks count toward the throughput rate;
+            // skipped chunks were already present and did no generation work.
+            long currentTotal = chunksCompleted.get();
             long delta = currentTotal - lastCompletedCount;
             
             long perSecond = delta / secondsPassed;

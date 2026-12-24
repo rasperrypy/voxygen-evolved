@@ -6,6 +6,7 @@ import com.ethan.voxyworldgenv2.integration.tellus.TellusIntegration;
 import com.ethan.voxyworldgenv2.mixin.MinecraftServerAccess;
 
 import com.ethan.voxyworldgenv2.mixin.ServerChunkCacheMixin;
+import com.ethan.voxyworldgenv2.network.NetworkHandler;
 import com.ethan.voxyworldgenv2.stats.GenerationStats;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -45,7 +46,6 @@ public final class ChunkGenerationManager {
         final LongSet trackedChunks = LongSets.synchronize(new LongOpenHashSet());
         final DistanceGraph distanceGraph = new DistanceGraph();
         final Set<Long> trackedBatches = ConcurrentHashMap.newKeySet();
-        final Map<Long, AtomicInteger> batchCounters = new ConcurrentHashMap<>();
         final AtomicInteger remainingInRadius = new AtomicInteger(0);
         boolean tellusActive = false;
         boolean loaded = false;
@@ -89,7 +89,11 @@ public final class ChunkGenerationManager {
     private DimensionState getOrSetupState(ServerLevel level) {
         return dimensionStates.computeIfAbsent(level.dimension(), k -> {
             DimensionState state = new DimensionState(level);
-            state.tellusActive = TellusIntegration.isTellusWorld(level);
+            // Only use the direct Tellus -> Rust -> Voxy builder when the whole
+            // fast path (Tellus, Voxy jar and native core) is available.
+            // Otherwise fall back to Minecraft's normal generator tickets.
+            state.tellusActive = TellusIntegration.isTellusWorld(level)
+                    && TellusIntegration.isFastPathAvailable();
             return state;
         });
     }
@@ -106,7 +110,7 @@ public final class ChunkGenerationManager {
         Config.load();
         this.throttle = new Semaphore(Config.DATA.maxActiveTasks);
         startWorker();
-        VoxyWorldGenV2.LOGGER.info("voxy world gen initialized");
+        VoxyWorldGenV2.LOGGER.info("Voxygen Evolved generation manager initialized");
     }
     
     public void shutdown() {
@@ -125,6 +129,7 @@ public final class ChunkGenerationManager {
         pendingTicketOps.clear();
         server = null;
         stats.reset();
+        com.ethan.voxyworldgenv2.stats.NativeStats.reset();
         activeTaskCount.set(0);
         tpsMonitor.reset();
         currentDimensionKey = null;
@@ -199,6 +204,11 @@ public final class ChunkGenerationManager {
                         if (synced == null) continue;
                         
                         DimensionState ds = getOrSetupState((ServerLevel) player.level());
+                        // Skip clients that cannot receive LOD packets and the local singleplayer
+                        // player when the integrated server already ingested directly into Voxy.
+                        if (!NetworkHandler.needsClientSync(player, ds.level)) {
+                            continue;
+                        }
                         int radius = ds.tellusActive ? Math.max(Config.DATA.generationRadius, 128) : Config.DATA.generationRadius;
                         List<ChunkPos> syncBatch = new ArrayList<>();
                         ds.distanceGraph.collectCompletedInRange(player.chunkPosition(), radius, synced, syncBatch, 64);
@@ -219,7 +229,7 @@ public final class ChunkGenerationManager {
                                     for (ChunkPos syncPos : finalSyncBatch) {
                                         LevelChunk c = level.getChunkSource().getChunk(syncPos.x, syncPos.z, false);
                                         if (c != null) {
-                                            com.ethan.voxyworldgenv2.network.NetworkHandler.sendLODData(p, c);
+                                            NetworkHandler.sendLODData(p, c);
                                         }
                                         // if c == null the chunk is not loaded; the BlockUpdateMixin will
                                         // handle syncing it when it gets loaded into memory later
@@ -241,13 +251,16 @@ public final class ChunkGenerationManager {
                 
                 final DimensionState finalState = activeState;
                 long batchKey = DistanceGraph.getBatchKey(batch.get(0).x, batch.get(0).z);
-                finalState.batchCounters.put(batchKey, new AtomicInteger(batch.size()));
 
-                // skip if already tracked locally
+                // Skip chunks already in flight or completed. In-flight chunks must not be
+                // reported as completed while their vanilla generation future is pending.
                 List<ChunkPos> preFiltered = new ArrayList<>(batch.size());
                 for (ChunkPos pos : batch) {
                     long key = pos.toLong();
-                    if (finalState.completedChunks.contains(key) || finalState.trackedChunks.contains(key)) {
+                    if (finalState.trackedChunks.contains(key)) {
+                        continue;
+                    }
+                    if (finalState.completedChunks.contains(key)) {
                         onSuccess(finalState, pos);
                     } else {
                         preFiltered.add(pos);
@@ -255,8 +268,7 @@ public final class ChunkGenerationManager {
                 }
 
                 if (preFiltered.isEmpty()) {
-                    finalState.trackedBatches.remove(batchKey);
-                    finalState.batchCounters.remove(batchKey);
+                    releaseBatchIfIdle(finalState, batch.get(0));
                     continue;
                 }
 
@@ -268,7 +280,9 @@ public final class ChunkGenerationManager {
                     
                     boolean acquired = false;
                     try {
-                        acquired = throttle.tryAcquire(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        // Blocks until a running task completes (or half a second passes so
+                        // player movement / priority changes are still picked up).
+                        acquired = throttle.tryAcquire(500, java.util.concurrent.TimeUnit.MILLISECONDS);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         break;
@@ -298,7 +312,6 @@ public final class ChunkGenerationManager {
                 
                 if (processedCount < preFiltered.size()) {
                     finalState.trackedBatches.remove(batchKey);
-                    finalState.batchCounters.remove(batchKey);
                 }
 
                 if (!readyToGenerate.isEmpty()) {
@@ -310,8 +323,8 @@ public final class ChunkGenerationManager {
                             if (finalState.level.hasChunk(pos.x, pos.z)) {
                                 LevelChunk existingChunk = finalState.level.getChunk(pos.x, pos.z);
                                 if (existingChunk != null && !existingChunk.isEmpty()) {
-                                    VoxyIntegration.ingestChunk(existingChunk);
-                                    com.ethan.voxyworldgenv2.network.NetworkHandler.broadcastLODData(existingChunk);
+                                    boolean localIngest = VoxyIntegration.ingestChunk(existingChunk);
+                                    NetworkHandler.broadcastLODData(existingChunk, localIngest);
                                 }
                                 onSuccess(finalState, pos);
                                 completeTask(finalState, pos);
@@ -331,8 +344,8 @@ public final class ChunkGenerationManager {
                                         if (throwable == null && result != null && result.isSuccess() && result.orElse(null) instanceof LevelChunk chunk) {
                                             onSuccess(finalState, pos);
                                             if (!chunk.isEmpty()) {
-                                                VoxyIntegration.ingestChunk(chunk);
-                                                com.ethan.voxyworldgenv2.network.NetworkHandler.broadcastLODData(chunk);
+                                                boolean localIngest = VoxyIntegration.ingestChunk(chunk);
+                                                NetworkHandler.broadcastLODData(chunk, localIngest);
                                             }
                                         } else {
                                             onFailure(finalState, pos);
@@ -451,7 +464,7 @@ public final class ChunkGenerationManager {
         
         if (!state.loaded) {
             if (state.tellusActive) {
-                VoxyWorldGenV2.LOGGER.info("tellus world detected for {}, enabling fast generation", currentDimensionKey);
+                VoxyWorldGenV2.LOGGER.info("tellus world detected for {}, enabling Voxygen Evolved fast generation", currentDimensionKey);
             }
             ChunkPersistence.load(newLevel, currentDimensionKey, state.completedChunks);
             synchronized(state.completedChunks) {
@@ -531,22 +544,25 @@ public final class ChunkGenerationManager {
             stats.incrementSkipped();
             state.distanceGraph.markChunkCompleted(pos.x, pos.z);
         }
-        decrementBatch(state, pos);
     }
     
     private void onFailure(DimensionState state, ChunkPos pos) {
         stats.incrementFailed();
         state.remainingInRadius.updateAndGet(v -> Math.max(0, v - 1));
-        decrementBatch(state, pos);
     }
 
-    private void decrementBatch(DimensionState state, ChunkPos pos) {
-        long batchKey = DistanceGraph.getBatchKey(pos.x, pos.z);
-        AtomicInteger counter = state.batchCounters.get(batchKey);
-        if (counter != null && counter.decrementAndGet() <= 0) {
-            state.trackedBatches.remove(batchKey);
-            state.batchCounters.remove(batchKey);
+    /** Releases the 4x4 batch slot once none of its chunks are in flight anymore. */
+    private void releaseBatchIfIdle(DimensionState state, ChunkPos pos) {
+        int bx = pos.x >> 2;
+        int bz = pos.z >> 2;
+        for (int dz = 0; dz < 4; dz++) {
+            for (int dx = 0; dx < 4; dx++) {
+                if (state.trackedChunks.contains(ChunkPos.asLong((bx << 2) + dx, (bz << 2) + dz))) {
+                    return;
+                }
+            }
         }
+        state.trackedBatches.remove(DistanceGraph.getBatchKey(pos.x, pos.z));
     }
     
     private void completeTask(DimensionState state, ChunkPos pos) {
@@ -554,6 +570,7 @@ public final class ChunkGenerationManager {
             activeTaskCount.decrementAndGet();
             throttle.release();
         }
+        releaseBatchIfIdle(state, pos);
     }
     
     public void scheduleConfigReload() {

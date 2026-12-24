@@ -7,7 +7,7 @@ version = project.version
 group = project.group
 
 base {
-    archivesName = "${mod_name}-${minecraft_version}"
+    archivesName = "voxygen-evolved-${minecraft_version}"
 }
 
 repositories {
@@ -26,17 +26,65 @@ dependencies {
         exclude(group: "net.fabricmc.fabric-api")
     }
     modImplementation "com.terraformersmc:modmenu:${mod_menu_version}"
+
+    testImplementation "junit:junit:4.13.2"
+}
+
+// ---- Rust native core -------------------------------------------------------
+// The native library is compiled for the host platform and packed under
+// /native/<platform>/ inside the mod jar. On platforms without a matching
+// binary the mod stays functional and Tellus worlds use the vanilla path.
+def nativeCrateDir = file("native/voxygen_core")
+def nativeOs = System.getProperty("os.name", "").toLowerCase()
+def nativeArch = System.getProperty("os.arch", "").toLowerCase()
+def nativeArchPart = (nativeArch in ["amd64", "x86_64", "x64"]) ? "x64"
+        : (nativeArch in ["aarch64", "arm64"]) ? "arm64"
+        : nativeArch.replaceAll("[^a-z0-9]", "")
+def nativePlatform = (nativeOs.contains("win") ? "windows"
+        : (nativeOs.contains("mac") || nativeOs.contains("darwin")) ? "macos"
+        : nativeOs.contains("linux") ? "linux"
+        : nativeOs.replaceAll("[^a-z0-9]", "")) + "-" + nativeArchPart
+def nativeLibName = nativeOs.contains("win") ? "voxygen_core.dll"
+        : (nativeOs.contains("mac") || nativeOs.contains("darwin")) ? "libvoxygen_core.dylib"
+        : "libvoxygen_core.so"
+def nativeResourceRoot = layout.buildDirectory.dir("generated/native-resources/main")
+def skipNative = project.hasProperty("skipNative")
+
+if (!skipNative) {
+    def buildNative = tasks.register("buildNative", Exec) {
+        group = "build"
+        description = "Builds the Voxygen Evolved Rust core for ${nativePlatform}"
+        workingDir = nativeCrateDir
+        commandLine "cargo", "build", "--release", "--locked"
+        inputs.files(fileTree(nativeCrateDir) {
+            include "Cargo.toml", "Cargo.lock", ".cargo/**", "src/**"
+        })
+        outputs.file(file("${nativeCrateDir}/target/release/${nativeLibName}"))
+    }
+
+    def packageNative = tasks.register("packageNative", Copy) {
+        dependsOn buildNative
+        from("${nativeCrateDir}/target/release/${nativeLibName}")
+        into(nativeResourceRoot.map { it.dir("native/${nativePlatform}") })
+    }
+
+    processResources {
+        dependsOn packageNative
+        from(nativeResourceRoot)
+    }
 }
 
 processResources {
     inputs.property "version", project.version
     inputs.property "minecraft_version", project.minecraft_version
     inputs.property "loader_version", project.fabric_loader_version
+    inputs.property "mod_name", project.mod_name
 
     filesMatching("fabric.mod.json") {
         expand "version": project.version,
                 "minecraft_version": project.minecraft_version,
-                "loader_version": project.fabric_loader_version
+                "loader_version": project.fabric_loader_version,
+                "mod_name": project.mod_name
     }
 }
 
@@ -51,8 +99,36 @@ java {
     targetCompatibility = 21
 }
 
+test {
+    useJUnit()
+    // Native library path for tests (Test task runs after processResources).
+    dependsOn processResources
+    systemProperty "voxygen.test.native.dir",
+            layout.buildDirectory.dir("generated/native-resources/main/native/${nativePlatform}").get().asFile.absolutePath
+    testLogging {
+        events "passed", "skipped", "failed"
+        showStandardStreams = true
+    }
+}
+
+tasks.register("benchmark", JavaExec) {
+    group = "verification"
+    description = "Runs the legacy-vs-Rust chunk builder benchmark"
+    dependsOn testClasses, processResources
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set("com.ethan.voxyworldgenv2.bench.GenerationBenchmark")
+}
+
+tasks.register("benchmarkFull", JavaExec) {
+    group = "verification"
+    description = "Runs the sampler + builder benchmark with synthetic Tellus stubs"
+    dependsOn testClasses, processResources
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass.set("com.ethan.voxyworldgenv2.bench.FullPathBenchmark")
+}
+
 jar {
     from("LICENSE") {
-        rename { "${it}_${mod_name}" }
+        rename { "${it}_${project.mod_name}" }
     }
 }

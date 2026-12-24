@@ -2,6 +2,9 @@ package com.ethan.voxyworldgenv2.network;
 
 import com.ethan.voxyworldgenv2.VoxyWorldGenV2;
 import com.ethan.voxyworldgenv2.core.PlayerTracker;
+import com.ethan.voxyworldgenv2.integration.VoxyIntegration;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.SectionPos;
@@ -12,6 +15,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
@@ -115,30 +120,80 @@ public class NetworkHandler {
         }
     }
 
-    public static void broadcastLODData(LevelChunk chunk) {
+    private static boolean canReceiveLod(ServerPlayer player) {
+        return ServerPlayNetworking.canSend(player, LODDataPayload.TYPE);
+    }
+
+    public static boolean isLocalSingleplayerPlayer(ServerPlayer player, Level level) {
+        if (!(level instanceof ServerLevel serverLevel)) return false;
+        MinecraftServer server = serverLevel.getServer();
+        if (server == null || !server.isSingleplayer()) return false;
+        var profile = server.getSingleplayerProfile();
+        return profile != null && player.getUUID().equals(profile.id());
+    }
+
+    /**
+     * Whether the server has to stream background chunks to this player over the network.
+     * Unmodded clients and the local singleplayer player (when the integrated server
+     * already ingested the chunk into Voxy) are skipped before any section is serialized.
+     */
+    public static boolean needsClientSync(ServerPlayer player, Level level) {
+        if (!canReceiveLod(player)) return false;
+        return !(VoxyIntegration.isLocalIngestAvailable() && isLocalSingleplayerPlayer(player, level));
+    }
+
+    public static void broadcastLODData(LevelChunk chunk, boolean ingestedIntoServersideVoxy) {
         ChunkPos pos = chunk.getPos();
-        int minY = chunk.getMinSectionY();
-        List<LODDataPayload.SectionData> sections = buildSections(chunk);
-
-        if (sections.isEmpty()) return;
-
+        Level level = chunk.getLevel();
         double maxDistSq = 4096.0 * 4096.0;
+        boolean skipLocalPlayer = ingestedIntoServersideVoxy && VoxyIntegration.isLocalIngestAvailable();
 
+        // Select recipients first: serializing a chunk for nobody was pure main-thread overhead.
+        List<ServerPlayer> recipients = null;
         for (ServerPlayer player : PlayerTracker.getInstance().getPlayers()) {
             double dx = player.getX() - (pos.getMiddleBlockX());
             double dz = player.getZ() - (pos.getMiddleBlockZ());
 
-            if (player.level() != chunk.getLevel() || (dx * dx + dz * dz > maxDistSq)) {
+            if (player.level() != level || (dx * dx + dz * dz > maxDistSq)) {
                 setSyncedState(player, pos, false);
                 continue;
             }
+            if (!canReceiveLod(player)) {
+                setSyncedState(player, pos, true);
+                continue;
+            }
+            if (skipLocalPlayer && isLocalSingleplayerPlayer(player, level)) {
+                // Integrated server already enqueued this chunk into the shared Voxy engine:
+                // avoid a loopback packet, a second decode and a duplicate Voxy ingest.
+                setSyncedState(player, pos, true);
+                continue;
+            }
+            if (recipients == null) recipients = new ArrayList<>(2);
+            recipients.add(player);
+        }
 
-            sendSectionsInBatches(player, chunk.getLevel().dimension(), pos, minY, sections);
+        if (recipients == null || recipients.isEmpty()) return;
+
+        List<LODDataPayload.SectionData> sections = buildSections(chunk);
+        if (sections.isEmpty()) {
+            for (ServerPlayer player : recipients) setSyncedState(player, pos, false);
+            return;
+        }
+
+        int minY = chunk.getMinSectionY();
+        ResourceKey<Level> dimension = level.dimension();
+        for (ServerPlayer player : recipients) {
+            sendSectionsInBatches(player, dimension, pos, minY, sections);
+            setSyncedState(player, pos, true);
         }
     }
 
     public static void sendLODData(ServerPlayer player, LevelChunk chunk) {
         ChunkPos pos = chunk.getPos();
+        if (!canReceiveLod(player)) {
+            setSyncedState(player, pos, true);
+            return;
+        }
         int minY = chunk.getMinSectionY();
         List<LODDataPayload.SectionData> sections = buildSections(chunk);
 
@@ -154,42 +209,43 @@ public class NetworkHandler {
     private static List<LODDataPayload.SectionData> buildSections(LevelChunk chunk) {
         ChunkPos pos = chunk.getPos();
         int minY = chunk.getMinSectionY();
-        List<LODDataPayload.SectionData> sections = new ArrayList<>();
+        LevelChunkSection[] chunkSections = chunk.getSections();
+        List<LODDataPayload.SectionData> sections = new ArrayList<>(chunkSections.length);
         var lightEngine = chunk.getLevel().getLightEngine();
+        var registryAccess = chunk.getLevel().registryAccess();
 
-        for (int i = 0; i < chunk.getSections().length; i++) {
-            LevelChunkSection section = chunk.getSections()[i];
-            if (section == null || section.hasOnlyAir()) continue;
+        // One scratch buffer per chunk instead of two buffers and two wrappers per section.
+        ByteBuf scratch = Unpooled.buffer(1024);
+        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(scratch, registryAccess);
+        try {
+            for (int i = 0; i < chunkSections.length; i++) {
+                LevelChunkSection section = chunkSections[i];
+                if (section == null || section.hasOnlyAir()) continue;
 
-            io.netty.buffer.ByteBuf statesRaw = io.netty.buffer.Unpooled.buffer();
-            io.netty.buffer.ByteBuf biomesRaw = io.netty.buffer.Unpooled.buffer();
-            byte[] states, biomes;
-            try {
-                RegistryFriendlyByteBuf statesBuf = new RegistryFriendlyByteBuf(new FriendlyByteBuf(statesRaw), chunk.getLevel().registryAccess());
-                section.getStates().write(statesBuf);
-                states = new byte[statesBuf.readableBytes()];
-                statesBuf.readBytes(states);
+                scratch.clear();
+                section.getStates().write(buf);
+                byte[] states = new byte[scratch.readableBytes()];
+                scratch.readBytes(states);
 
-                RegistryFriendlyByteBuf biomesBuf = new RegistryFriendlyByteBuf(new FriendlyByteBuf(biomesRaw), chunk.getLevel().registryAccess());
-                section.getBiomes().write(biomesBuf);
-                biomes = new byte[biomesBuf.readableBytes()];
-                biomesBuf.readBytes(biomes);
-            } finally {
-                statesRaw.release();
-                biomesRaw.release();
+                scratch.clear();
+                section.getBiomes().write(buf);
+                byte[] biomes = new byte[scratch.readableBytes()];
+                scratch.readBytes(biomes);
+
+                SectionPos sectionPos = SectionPos.of(pos, minY + i);
+                DataLayer bl = lightEngine.getLayerListener(LightLayer.BLOCK).getDataLayerData(sectionPos);
+                DataLayer sl = lightEngine.getLayerListener(LightLayer.SKY).getDataLayerData(sectionPos);
+
+                sections.add(new LODDataPayload.SectionData(
+                    minY + i,
+                    states,
+                    biomes,
+                    bl != null && !bl.isEmpty() ? bl.getData().clone() : null,
+                    sl != null && !sl.isEmpty() ? sl.getData().clone() : null
+                ));
             }
-
-            SectionPos sectionPos = SectionPos.of(pos, minY + i);
-            DataLayer bl = lightEngine.getLayerListener(LightLayer.BLOCK).getDataLayerData(sectionPos);
-            DataLayer sl = lightEngine.getLayerListener(LightLayer.SKY).getDataLayerData(sectionPos);
-
-            sections.add(new LODDataPayload.SectionData(
-                minY + i,
-                states,
-                biomes,
-                bl != null ? bl.getData().clone() : null,
-                sl != null ? sl.getData().clone() : null
-            ));
+        } finally {
+            scratch.release();
         }
 
         return sections;
